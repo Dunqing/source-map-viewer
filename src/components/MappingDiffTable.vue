@@ -8,6 +8,7 @@ import {
 } from "../core/diff";
 import type { DiffEntry, DiffSummary } from "../core/diff";
 import type { MappingSegment } from "../core/types";
+import { getRenderedColumnRange } from "../core/mapper";
 import { extractGeneratedSnippet, extractOriginalSnippet } from "../core/snippets";
 import { COMPARE_SIDE_LABELS } from "../constants";
 import PointSnippetView from "./PointSnippetView.vue";
@@ -476,19 +477,71 @@ function previewPointColumn(
   return ref.column;
 }
 
+function generatedColumnsByLine(mappings: MappingSegment[]): Map<number, number[]> {
+  const byLine = new Map<number, number[]>();
+  for (const mapping of mappings) {
+    const columns = byLine.get(mapping.generatedLine);
+    if (columns) columns.push(mapping.generatedColumn);
+    else byLine.set(mapping.generatedLine, [mapping.generatedColumn]);
+  }
+  for (const columns of byLine.values()) columns.sort((x, y) => x - y);
+  return byLine;
+}
+
+const generatedColumnsA = computed(() => generatedColumnsByLine(props.rawMappingsA));
+const generatedColumnsB = computed(() => generatedColumnsByLine(props.rawMappingsB));
+
+/**
+ * The generated columns a mapping covers, as Inspect renders them: from its
+ * column to the next mapping, clipped at an explicit unmapped boundary. The
+ * gap after such a boundary is reported separately so it can be marked.
+ */
+function generatedPreviewRange(
+  side: "a" | "b",
+  seg: MappingSegment,
+  lineText: string,
+): { start: number; end: number; unmappedEnd: number } {
+  const columns =
+    (side === "a" ? generatedColumnsA : generatedColumnsB).value.get(seg.generatedLine) ?? [];
+  const index = columns.indexOf(seg.generatedColumn);
+  if (index === -1) {
+    const start = clampColumn(lineText, seg.generatedColumn);
+    const end = Math.min(start + 1, lineText.length);
+    return { start, end, unmappedEnd: end };
+  }
+  const { start, end } = getRenderedColumnRange(columns, index, lineText, {
+    endColumn: seg.generatedEndColumn,
+  });
+  const next = getRenderedColumnRange(columns, index, lineText);
+  return { start, end, unmappedEnd: Math.max(end, next.end) };
+}
+
 function previewPointParts(
   entry: DiffEntry,
   side: "a" | "b",
   type: "gen" | "orig",
   line: { text: string; isTarget: boolean },
-): { before: string; point: string; after: string } | null {
+): { before: string; point: string; unmapped: string; after: string } | null {
   const column = previewPointColumn(entry, side, type, line);
   if (column == null) return null;
   const text = contextLineText(entry, side, type, line);
   const clamped = clampColumn(text, column);
+  const seg = previewSegment(entry, side);
+  if (type === "gen" && seg && seg.generatedColumn === column) {
+    const { start, end, unmappedEnd } = generatedPreviewRange(side, seg, text);
+    if (end > start) {
+      return {
+        before: text.slice(0, start),
+        point: text.slice(start, end),
+        unmapped: text.slice(end, unmappedEnd),
+        after: text.slice(unmappedEnd),
+      };
+    }
+  }
   return {
     before: text.slice(0, clamped),
     point: text.slice(clamped, clamped + 1) || "∎",
+    unmapped: "",
     after: text.slice(Math.min(clamped + 1, text.length)),
   };
 }
@@ -928,7 +981,7 @@ function statusTextClass(status: DiffEntry["status"]): string {
                   ><span
                       :class="previewLineClass(entry, mappedSide(entry), line)"
                     ><span class="inline-block w-8 text-right pr-2 text-fg-muted select-none">{{ line.lineNum }}</span><template v-if="previewPointParts(entry, mappedSide(entry), 'gen', line)"
-                      ><span v-html="renderPreviewText(previewPointParts(entry, mappedSide(entry), 'gen', line)!.before)"></span><span :class="previewPointClass(entry, mappedSide(entry))">{{ previewPointParts(entry, mappedSide(entry), "gen", line)!.point }}</span><span v-html="renderPreviewText(previewPointParts(entry, mappedSide(entry), 'gen', line)!.after)"></span></template
+                      ><span v-html="renderPreviewText(previewPointParts(entry, mappedSide(entry), 'gen', line)!.before)"></span><span :class="previewPointClass(entry, mappedSide(entry))">{{ previewPointParts(entry, mappedSide(entry), "gen", line)!.point }}</span><span v-if="previewPointParts(entry, mappedSide(entry), 'gen', line)!.unmapped" class="preview-unmapped" title="Unmapped: no original position" v-html="renderPreviewText(previewPointParts(entry, mappedSide(entry), 'gen', line)!.unmapped)"></span><span v-html="renderPreviewText(previewPointParts(entry, mappedSide(entry), 'gen', line)!.after)"></span></template
                     ><template v-else><span v-html="renderPreviewText(contextLineText(entry, mappedSide(entry), 'gen', line))"></span></template>
 </span><span
                       v-if="previewMarkerText(entry, mappedSide(entry), 'gen', line)"
@@ -989,7 +1042,7 @@ function statusTextClass(status: DiffEntry["status"]): string {
                   ><span
                       :class="previewLineClass(entry, missingSide(entry), line)"
                     ><span class="inline-block w-8 text-right pr-2 text-fg-muted select-none">{{ line.lineNum }}</span><template v-if="previewPointParts(entry, missingSide(entry), 'gen', line)"
-                      ><span v-html="renderPreviewText(previewPointParts(entry, missingSide(entry), 'gen', line)!.before)"></span><span :class="previewPointClass(entry, missingSide(entry))">{{ previewPointParts(entry, missingSide(entry), "gen", line)!.point }}</span><span v-html="renderPreviewText(previewPointParts(entry, missingSide(entry), 'gen', line)!.after)"></span></template
+                      ><span v-html="renderPreviewText(previewPointParts(entry, missingSide(entry), 'gen', line)!.before)"></span><span :class="previewPointClass(entry, missingSide(entry))">{{ previewPointParts(entry, missingSide(entry), "gen", line)!.point }}</span><span v-if="previewPointParts(entry, missingSide(entry), 'gen', line)!.unmapped" class="preview-unmapped" title="Unmapped: no original position" v-html="renderPreviewText(previewPointParts(entry, missingSide(entry), 'gen', line)!.unmapped)"></span><span v-html="renderPreviewText(previewPointParts(entry, missingSide(entry), 'gen', line)!.after)"></span></template
                     ><template v-else><span v-html="renderPreviewText(contextLineText(entry, missingSide(entry), 'gen', line))"></span></template>
 </span><span
                       v-if="previewMarkerText(entry, missingSide(entry), 'gen', line)"
@@ -1044,7 +1097,7 @@ function statusTextClass(status: DiffEntry["status"]): string {
                   ><span
                       :class="previewLineClass(entry, 'a', line)"
                     ><span class="inline-block w-8 text-right pr-2 text-fg-muted select-none">{{ line.lineNum }}</span><template v-if="previewPointParts(entry, 'a', 'gen', line)"
-                      ><span v-html="renderPreviewText(previewPointParts(entry, 'a', 'gen', line)!.before)"></span><span :class="previewPointClass(entry, 'a')">{{ previewPointParts(entry, "a", "gen", line)!.point }}</span><span v-html="renderPreviewText(previewPointParts(entry, 'a', 'gen', line)!.after)"></span></template
+                      ><span v-html="renderPreviewText(previewPointParts(entry, 'a', 'gen', line)!.before)"></span><span :class="previewPointClass(entry, 'a')">{{ previewPointParts(entry, "a", "gen", line)!.point }}</span><span v-if="previewPointParts(entry, 'a', 'gen', line)!.unmapped" class="preview-unmapped" title="Unmapped: no original position" v-html="renderPreviewText(previewPointParts(entry, 'a', 'gen', line)!.unmapped)"></span><span v-html="renderPreviewText(previewPointParts(entry, 'a', 'gen', line)!.after)"></span></template
                     ><template v-else><span v-html="renderPreviewText(contextLineText(entry, 'a', 'gen', line))"></span></template>
 </span><span
                       v-if="previewMarkerText(entry, 'a', 'gen', line)"
@@ -1095,7 +1148,7 @@ function statusTextClass(status: DiffEntry["status"]): string {
                   ><span
                       :class="previewLineClass(entry, 'b', line)"
                     ><span class="inline-block w-8 text-right pr-2 text-fg-muted select-none">{{ line.lineNum }}</span><template v-if="previewPointParts(entry, 'b', 'gen', line)"
-                      ><span v-html="renderPreviewText(previewPointParts(entry, 'b', 'gen', line)!.before)"></span><span :class="previewPointClass(entry, 'b')">{{ previewPointParts(entry, "b", "gen", line)!.point }}</span><span v-html="renderPreviewText(previewPointParts(entry, 'b', 'gen', line)!.after)"></span></template
+                      ><span v-html="renderPreviewText(previewPointParts(entry, 'b', 'gen', line)!.before)"></span><span :class="previewPointClass(entry, 'b')">{{ previewPointParts(entry, "b", "gen", line)!.point }}</span><span v-if="previewPointParts(entry, 'b', 'gen', line)!.unmapped" class="preview-unmapped" title="Unmapped: no original position" v-html="renderPreviewText(previewPointParts(entry, 'b', 'gen', line)!.unmapped)"></span><span v-html="renderPreviewText(previewPointParts(entry, 'b', 'gen', line)!.after)"></span></template
                     ><template v-else><span v-html="renderPreviewText(contextLineText(entry, 'b', 'gen', line))"></span></template>
 </span><span
                       v-if="previewMarkerText(entry, 'b', 'gen', line)"
@@ -1125,5 +1178,11 @@ function statusTextClass(status: DiffEntry["status"]): string {
   display: inline-block;
   min-width: 2ch;
   text-align: left;
+}
+.preview-unmapped {
+  opacity: 0.7;
+  text-decoration: underline dashed;
+  text-decoration-color: var(--c-text-3);
+  text-underline-offset: 3px;
 }
 </style>

@@ -208,6 +208,36 @@ describe("MappingDiffTable", () => {
     expect(rows[1].findAll(".text-fg-muted.truncate")).toHaveLength(0);
   });
 
+  it("highlights each side's generated range in an expanded row", async () => {
+    // Generated `}});` at 1:71..74: A maps 71 up to the next mapping at 75; B
+    // ends the mapping at 72, leaving `});` unmapped.
+    const line = "a+b}});after();";
+    const a = seg(0, 3, 4, 2);
+    const b = { ...seg(0, 3, 4, 2), generatedEndColumn: 4 };
+    const next = seg(0, 7, 6, 0);
+    const entry: DiffEntry = { status: "changed", a, b };
+
+    const wrapper = mountTable([entry], {
+      summary: { same: 0, shifted: 0, changed: 1, removed: 0, added: 0 },
+      genLinesA: [line],
+      genLinesB: [line],
+      origLinesA: [["", "", "", "", "  }", "});", "after();"]],
+      origLinesB: [["", "", "", "", "  }", "});", "after();"]],
+      rawMappingsA: [a, next],
+      rawMappingsB: [b, next],
+    });
+    await wrapper.find(".space-y-1 .cursor-pointer").trigger("click");
+    await nextTick();
+
+    const generatedPanes = wrapper.findAll("pre").filter((pre) => pre.text().includes("a+b"));
+    expect(generatedPanes).toHaveLength(2);
+    expect(generatedPanes.map((pre) => pre.find("span.bg-amber-300").text())).toEqual([
+      "}});",
+      "}",
+    ]);
+    expect(wrapper.findAll(".preview-unmapped").map((node) => node.text())).toEqual(["});"]);
+  });
+
   it("explains the empty state when ignoreSourceName re-classifies all entries as same", () => {
     const wrapper = mountTable([], {
       summary: { same: 5, shifted: 0, changed: 0, removed: 0, added: 0 },
