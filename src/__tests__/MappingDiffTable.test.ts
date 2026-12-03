@@ -187,6 +187,27 @@ describe("MappingDiffTable", () => {
     expect(rowHtml).toMatch(/line-through/);
   });
 
+  it("shows a changed generated range end without the paired-row fallback", () => {
+    const endOnly: DiffEntry = {
+      status: "changed",
+      a: seg(0, 6, 0, 6),
+      b: { ...seg(0, 6, 0, 6), generatedEndColumn: 11 },
+    };
+    const moved: DiffEntry = { status: "changed", a: seg(0, 0, 0, 0), b: seg(0, 0, 0, 6) };
+
+    const wrapper = mountTable([endOnly, moved], {
+      summary: { same: 0, shifted: 0, changed: 2, removed: 0, added: 0 },
+    });
+
+    const rows = wrapper.findAll(".space-y-1 .cursor-pointer");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("Generated range ends");
+    expect(rows[0].text()).toContain("to next mapping → unmapped from 1:11");
+    expect(rows[1].text()).not.toContain("Generated range ends");
+    // Only the two A/B lines render; the chip must not break the status chain.
+    expect(rows[1].findAll(".text-fg-muted.truncate")).toHaveLength(0);
+  });
+
   it("explains the empty state when ignoreSourceName re-classifies all entries as same", () => {
     const wrapper = mountTable([], {
       summary: { same: 5, shifted: 0, changed: 0, removed: 0, added: 0 },

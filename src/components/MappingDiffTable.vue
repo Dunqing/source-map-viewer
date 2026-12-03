@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import {
   findExactMappingInSameSource,
+  generatedEndDiffers,
   findNearestMappingInSameSource,
   normalizeSourceName,
 } from "../core/diff";
@@ -87,6 +88,18 @@ function statusIcon(status: DiffEntry["status"]): string {
 
 function formatPos(line: number, col: number): string {
   return `${line + 1}:${col}`;
+}
+
+function isGeneratedEndChanged(entry: DiffEntry): boolean {
+  return isPaired(entry) && !!entry.a && !!entry.b && generatedEndDiffers(entry.a, entry.b);
+}
+
+function generatedEndLabel(entry: DiffEntry, side: "a" | "b"): string {
+  const seg = entry[side];
+  if (!seg) return "";
+  return seg.generatedEndColumn === undefined
+    ? "to next mapping"
+    : `unmapped from ${formatPos(seg.generatedLine, seg.generatedEndColumn)}`;
 }
 
 function generatedPos(entry: DiffEntry, side: "a" | "b"): string {
@@ -765,6 +778,17 @@ function statusTextClass(status: DiffEntry["status"]): string {
                 <code class="text-fg-muted truncate">{{ origCode(entry, "a") }}</code>
               </div>
             </template>
+            <div
+              v-if="isGeneratedEndChanged(entry)"
+              class="mt-0.5 flex items-center gap-1.5 text-[10px] font-sans"
+            >
+              <span class="text-fg-muted shrink-0">Generated range ends</span>
+              <span
+                class="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-700 dark:text-amber-300"
+              >
+                {{ generatedEndLabel(entry, "a") }} → {{ generatedEndLabel(entry, "b") }}
+              </span>
+            </div>
           </div>
 
           <span class="text-fg-muted shrink-0 mt-0.5">→</span>

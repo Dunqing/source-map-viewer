@@ -54,6 +54,11 @@ function sameSource(
   return sourceId(target, targetSources) === sourceId(candidate, candidateSources);
 }
 
+/** Whether two mappings stop at different explicit unmapped boundaries. */
+export function generatedEndDiffers(a: MappingSegment, b: MappingSegment): boolean {
+  return a.generatedEndColumn !== b.generatedEndColumn;
+}
+
 function makeGeneratedKey(seg: MappingSegment): string {
   return `${seg.generatedLine}:${seg.generatedColumn}`;
 }
@@ -186,6 +191,10 @@ const NAME_DELTA_PENALTY = 5;
 // pair so reviewers see a single "before.js → after.js" entry instead of
 // confusing twin removed/added rows.
 const SOURCE_MISMATCH_PENALTY = 40;
+// An explicit unmapped boundary changes which generated columns resolve to the
+// mapping, so a pair that differs only there is "changed", never "same". Keep
+// it the smallest penalty so it never outweighs a positional pairing choice.
+const END_DELTA_PENALTY = 1;
 
 interface CostResult {
   cost: number;
@@ -219,7 +228,8 @@ function pairCost(a: MappingSegment, b: MappingSegment, options: DiffOptions): C
   const dSrcLine = b.originalLine - a.originalLine;
   const dSrcCol = b.originalColumn - a.originalColumn;
   const nameDelta = nameId(a, namesA) !== nameId(b, namesB) ? NAME_DELTA_PENALTY : 0;
-  const extraPenalty = nameDelta + sourcePenalty;
+  const endDelta = generatedEndDiffers(a, b) ? END_DELTA_PENALTY : 0;
+  const extraPenalty = nameDelta + sourcePenalty + endDelta;
 
   // Vector populated whenever positions differ at all. Used by the pattern
   // detector to cluster paired entries by movement shape, regardless of which

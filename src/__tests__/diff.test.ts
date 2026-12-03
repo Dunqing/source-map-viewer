@@ -473,3 +473,45 @@ describe("diffMappings", () => {
     });
   });
 });
+
+describe("diffMappings unmapped boundaries", () => {
+  // A wrapper's closing `}` at generated 1:72 stops inheriting the mapping at
+  // 1:71 once the after map adds a one-field segment there.
+  const generated =
+    "wrap((exports,module)=>{module.exports=add;function add(a,b){return a+b}});after();";
+  const sourcesContent = [
+    "wrap((exports, module) => {\n  module.exports = add;\n  function add(a, b) {\n    return a + b;\n  }\n});\nafter();\n",
+  ];
+  const map = (mappings: string) =>
+    JSON.stringify({ version: 3, sources: ["input.js"], sourcesContent, names: [], mappings });
+  const before = parseSourceMap(
+    map("AAAA,MAAM,QAAS,UACb,OAAO,QAAU,IACjB,SAAS,IAAI,EAAG,EAAG,CACjB,OAAO,EAAI,CACb,IAEF,MAAM"),
+  );
+  const after = parseSourceMap(
+    map("AAAA,MAAM,QAAS,UACb,OAAO,QAAU,IACjB,SAAS,IAAI,EAAG,EAAG,CACjB,OAAO,EAAI,CACb,C,GAEF,MAAM"),
+  );
+
+  it("reports a mapping whose explicit end boundary was added", () => {
+    expect(generated[72]).toBe("}");
+    const result = diffMappings(before.mappings, after.mappings, {
+      sourcesA: before.sources,
+      sourcesB: after.sources,
+    });
+
+    expect(result.summary).toEqual({ same: 16, shifted: 0, changed: 1, removed: 0, added: 0 });
+    const changed = result.entries.filter((entry) => entry.status === "changed");
+    expect(changed).toHaveLength(1);
+    expect(changed[0].a).toMatchObject({ generatedColumn: 71, originalLine: 4, originalColumn: 2 });
+    expect(changed[0].a?.generatedEndColumn).toBeUndefined();
+    expect(changed[0].b).toMatchObject({ generatedColumn: 71, generatedEndColumn: 72 });
+    expect(changed[0].shift).toBeUndefined();
+  });
+
+  it("treats identical end boundaries as the same mapping", () => {
+    const result = diffMappings(after.mappings, after.mappings, {
+      sourcesA: after.sources,
+      sourcesB: after.sources,
+    });
+    expect(result.summary).toEqual({ same: 17, shifted: 0, changed: 0, removed: 0, added: 0 });
+  });
+});
