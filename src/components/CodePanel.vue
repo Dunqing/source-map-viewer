@@ -345,13 +345,18 @@ function handleLineMouseMove(visibleIdx: number, event: MouseEvent) {
       : null;
   if (directSpanEl && lineEl.contains(directSpanEl)) {
     const directIndex = Number(directSpanEl.dataset.spanIndex);
-    const directSegment = Number.isInteger(directIndex)
-      ? (spans[directIndex]?.segment ?? null)
-      : null;
+    const directSpan = Number.isInteger(directIndex) ? spans[directIndex] : undefined;
+    const directSegment = directSpan?.segment ?? null;
     if (directSegment) {
       if (store.hoveredSegment !== directSegment) {
         handleSegmentHover(directSegment);
       }
+      return;
+    }
+    // Unmapped code is a real answer, not a near miss: snapping it to an
+    // adjacent mapping would report a position the source map leaves unmapped.
+    if (directSpan && directSpan.whitespaceKind === null && directSpan.text.trim() !== "") {
+      if (store.hoveredSegment !== null) handleSegmentHover(null);
       return;
     }
   }

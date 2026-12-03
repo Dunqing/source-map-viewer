@@ -178,4 +178,55 @@ describe("CodePanel", () => {
 
     expect(store.hoveredSegment).toBeNull();
   });
+
+  it("does not snap unmapped code to an adjacent single-character mapping", async () => {
+    await getSharedHighlighter({ langs: ["javascript"], themes: ["github-light"] });
+    const store = useSourceMapStore();
+    // `}` at column 1 is mapped and column 2 starts an explicit unmapped gap.
+    store.loadSourceMap(
+      "a}});",
+      JSON.stringify({
+        version: 3,
+        sources: ["input.js"],
+        sourcesContent: ["a}});"],
+        names: [],
+        mappings: "AAAA,CAAC,C",
+      }),
+    );
+
+    const wrapper = mount(CodePanel, {
+      props: { code: store.generatedCode, filename: "example.js", side: "generated" },
+    });
+    await nextTick();
+
+    const codeSpans = wrapper.findAll("[data-code-span]");
+    expect(codeSpans.map((node) => node.element.textContent)).toEqual(["a", "}", "});"]);
+
+    const rects = [
+      { left: 0, right: 8, top: 10, bottom: 28 },
+      { left: 8, right: 16, top: 10, bottom: 28 },
+      { left: 16, right: 40, top: 10, bottom: 28 },
+    ];
+    codeSpans.forEach((node, index) => {
+      node.element.getBoundingClientRect = vi.fn(
+        () =>
+          ({
+            ...rects[index],
+            x: rects[index].left,
+            y: rects[index].top,
+            width: rects[index].right - rects[index].left,
+            height: rects[index].bottom - rects[index].top,
+            toJSON: vi.fn(),
+          }) as DOMRect,
+      );
+    });
+
+    await codeSpans[1].trigger("mousemove", { clientX: 12, clientY: 18 });
+    expect(store.hoveredSegment).toMatchObject({ generatedColumn: 1 });
+
+    // Within the hit slop of `}`, but directly over the unmapped `}`.
+    await codeSpans[2].trigger("mousemove", { clientX: 19, clientY: 18 });
+    expect(store.hoveredSegment).toBeNull();
+    wrapper.unmount();
+  });
 });
